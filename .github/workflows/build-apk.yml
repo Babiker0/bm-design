@@ -5,6 +5,9 @@ on:
     branches: [main, master]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -17,20 +20,58 @@ jobs:
         with:
           node-version: 22
 
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
       - name: Install dependencies
         run: npm install
 
-      - name: Setup EAS
-        env:
-          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
-        run: npx --yes eas-cli --version
+      - name: Prebuild Android
+        run: npx expo prebuild --platform android --clean --no-install
 
-      - name: Init EAS project
-        env:
-          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
-        run: npx --yes eas-cli init --non-interactive || true
+      - name: Configure Gradle
+        run: |
+          echo "org.gradle.jvmargs=-Xmx4096m -Dfile.encoding=UTF-8" >> android/gradle.properties
+          echo "org.gradle.daemon=false" >> android/gradle.properties
 
-      - name: Build Android APK
+      - name: Build APK
+        run: cd android && ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: Rename APK
+        run: |
+          APK=$(find android/app/build/outputs/apk/debug -name "*.apk" | head -1)
+          echo "APK=$APK"
+          cp "$APK" BM-DESIGN.apk
+          ls -lh BM-DESIGN.apk
+
+      - name: Create source zip
+        run: |
+          zip -r bm-design-source.zip . -x "node_modules/*" ".git/*" ".expo/*" "android/*" "ios/*" "*.apk" "bm-design-source.zip"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: BM-DESIGN-apk
+          path: BM-DESIGN.apk
+
+      - name: Upload source artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: bm-design-source
+          path: bm-design-source.zip
+
+      - name: Create or update release
         env:
-          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
-        run: npx --yes eas-cli build -p android --profile preview --non-interactive --wait
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view v1.0.0 >/dev/null 2>&1; then
+            gh release upload v1.0.0 BM-DESIGN.apk bm-design-source.zip --clobber
+          else
+            gh release create v1.0.0 BM-DESIGN.apk bm-design-source.zip --title "v1.0.0" --notes "BM-DESIGN Android APK and source"
+          fi
