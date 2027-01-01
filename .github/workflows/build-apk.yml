@@ -42,8 +42,8 @@ jobs:
 
       - name: Configure Gradle
         run: |
-          echo "org.gradle.jvmargs=-Xmx4096m -Dfile.encoding=UTF-8" >> android/gradle.properties
-          echo "org.gradle.daemon=false" >> android/gradle.properties
+          printf '\norg.gradle.jvmargs=-Xmx4096m -Dfile.encoding=UTF-8\n' >> android/gradle.properties
+          printf 'org.gradle.daemon=false\n' >> android/gradle.properties
 
       - name: Build APK
         run: |
