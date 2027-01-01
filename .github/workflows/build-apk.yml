@@ -47,9 +47,11 @@ jobs:
 
       - name: Build APK
         run: |
+          set +e
           cd android
           ./gradlew assembleDebug --no-daemon --stacktrace > /tmp/build.log 2>&1
           status=$?
+          set -e
           if [ $status -ne 0 ]; then
             echo "===== BUILD FAILED ====="
             tail -n 120 /tmp/build.log
