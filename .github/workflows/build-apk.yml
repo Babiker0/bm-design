@@ -54,7 +54,10 @@ jobs:
           set -e
           if [ $status -ne 0 ]; then
             echo "===== BUILD FAILED ====="
-            cat /tmp/build.log
+            echo "--- node/error lines ---"
+            grep -n -i -E "node |error|cannot|not found|ENOENT|MODULE_NOT_FOUND|SyntaxError|TypeError|ReferenceError|GenerateInline|inline" /tmp/build.log | head -80
+            echo "--- tail ---"
+            tail -n 40 /tmp/build.log
             exit $status
           fi
           echo "BUILD OK"
