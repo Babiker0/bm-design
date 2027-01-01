@@ -18,17 +18,14 @@ jobs:
           node-version: 20
 
       - name: Install dependencies
-        working-directory: bm-design
         run: npm install
 
       - name: Setup EAS
-        working-directory: bm-design
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
         run: npx --yes eas-cli --version
 
       - name: Build Android APK
-        working-directory: bm-design
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
         run: npx --yes eas-cli build -p android --profile preview --non-interactive --wait
