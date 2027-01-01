@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Dimensions, Modal, ScrollView, TextInput, Alert, Platform } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Dimensions, Modal, ScrollView, TextInput, Alert, Platform, PanResponder } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { useTheme } from '../localization/useT';
 import { useProjectStore } from '../state/projectStore';
@@ -51,7 +51,6 @@ export default function EditorScreen() {
   const canvasW = W;
   const canvasH = H * 0.55;
 
-  // Auto-save on changes
   useEffect(() => {
     const unsub = useProjectStore.subscribe((state) => {
       if (state.dirty && state.project) scheduleAutoSave('edit');
@@ -59,7 +58,6 @@ export default function EditorScreen() {
     return () => unsub();
   }, []);
 
-  // Save session on unmount
   useEffect(() => {
     return () => {
       const s = useProjectStore.getState();
@@ -129,7 +127,6 @@ export default function EditorScreen() {
   };
 
   const importImage = async () => {
-    // placeholder: use a sample remote image
     if (!project) return;
     const el: ImageElement = {
       id: uuidv4(),
@@ -194,7 +191,6 @@ export default function EditorScreen() {
 
   return (
     <View style={[styles.container, { backgroundColor: theme.bg }]}>
-      {/* Top bar */}
       <View style={[styles.topBar, { backgroundColor: theme.surface, borderBottomColor: theme.border }]}>
         <TouchableOpacity onPress={handleBack}><Text style={[styles.topBtn, { color: theme.text }]}>←</Text></TouchableOpacity>
         <TouchableOpacity onPress={() => runAutoSave('manual')}><Text style={[styles.topBtn, { color: theme.text }]}>💾</Text></TouchableOpacity>
@@ -206,7 +202,6 @@ export default function EditorScreen() {
         <Text style={[styles.projName, { color: theme.text }]} numberOfLines={1}>{project?.name}</Text>
       </View>
 
-      {/* Canvas */}
       <View style={{ width: canvasW, height: canvasH, backgroundColor: theme.bg2 }}>
         {Platform.OS === 'web' ? (
           <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: theme.muted }}>Canvas (Skia) available on device</Text></View>
@@ -215,7 +210,6 @@ export default function EditorScreen() {
         )}
       </View>
 
-      {/* Zoom controls */}
       <View style={styles.zoomRow}>
         <TouchableOpacity onPress={() => setZoom(zoom / 1.2)}><Text style={[styles.zoomBtn, { color: theme.text }]}>−</Text></TouchableOpacity>
         <Text style={[styles.zoomText, { color: theme.text }]}>{Math.round(zoom * 100)}%</Text>
@@ -223,7 +217,6 @@ export default function EditorScreen() {
         <TouchableOpacity onPress={() => { setPan(0, 0); setZoom(1); }}><Text style={[styles.zoomBtn, { color: theme.text }]}>fit</Text></TouchableOpacity>
       </View>
 
-      {/* Bottom tool groups */}
       <View style={[styles.toolBar, { backgroundColor: theme.surface, borderTopColor: theme.border }]}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingHorizontal: 8 }}>
           {TOOL_GROUPS.map((g) => (
@@ -239,7 +232,6 @@ export default function EditorScreen() {
         </View>
       </View>
 
-      {/* Tools modal */}
       <Modal visible={showTools} transparent animationType="slide" onRequestClose={() => setShowTools(false)}>
         <View style={styles.modalBackdrop}>
           <View style={[styles.sheet, { backgroundColor: theme.surface }]}>
@@ -278,46 +270,78 @@ export default function EditorScreen() {
         </View>
       </Modal>
 
-      {/* Layers panel modal */}
       <Modal visible={showLayers} transparent animationType="slide" onRequestClose={() => setShowLayers(false)}>
         <View style={styles.modalBackdrop}>
-          <View style={[styles.sheet, { backgroundColor: theme.surface, maxHeight: H * 0.7 }]}>
-            <Text style={[styles.sheetTitle, { color: theme.text }]}>Layers</Text>
-            <ScrollView>
+          <View style={[styles.sheet, { backgroundColor: theme.surface, maxHeight: H * 0.9 }]}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+              <Text style={[styles.sheetTitle, { color: theme.text, marginBottom: 0 }]}>Layers</Text>
+              <TouchableOpacity onPress={() => undo()} disabled={!canUndo} style={styles.chip}>
+                <Text style={{ color: canUndo ? theme.accent : theme.muted, fontSize: 12 }}>↶ Undo</Text>
+              </TouchableOpacity>
+            </View>
+            <Text style={{ color: theme.muted, fontSize: 11, marginBottom: 6 }}>Long-press a layer to bring it to front. Tap checkbox to select.</Text>
+            <ScrollView style={{ maxHeight: H * 0.32 }}>
               {[...elements].reverse().map((el) => (
-                <View key={el.id} style={[styles.layerRow, { borderBottomColor: theme.border }]}>
-                  <TouchableOpacity onPress={() => useProjectStore.getState().toggleSelect(el.id)}>
-                    <Text style={{ color: selectedIds.includes(el.id) ? theme.primary : theme.text }}>■</Text>
-                  </TouchableOpacity>
+                <TouchableOpacity
+                  key={el.id}
+                  style={[styles.layerRow, { borderBottomColor: theme.border, backgroundColor: selectedIds.includes(el.id) ? theme.primary + '22' : 'transparent' }]}
+                  onPress={() => useProjectStore.getState().toggleSelect(el.id)}
+                  onLongPress={() => bringToFront(el.id)}
+                  delayLongPress={350}
+                >
+                  <Text style={{ color: selectedIds.includes(el.id) ? theme.primary : theme.text, fontSize: 18, width: 22, textAlign: 'center' }}>
+                    {selectedIds.includes(el.id) ? '☑' : '☐'}
+                  </Text>
+                  <Text style={{ fontSize: 14, width: 18, textAlign: 'center' }}>{el.type === 'text' ? 'T' : el.type === 'image' ? '🖼' : '◼'}</Text>
                   <Text style={[styles.layerName, { color: theme.text }]} numberOfLines={1}>{el.name}</Text>
-                  <TouchableOpacity onPress={() => updateElement(el.id, { visible: !el.visible })}>
-                    <Text style={{ color: theme.text }}>{el.visible ? '👁' : '—'}</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity onPress={() => updateElement(el.id, { locked: !el.locked })}>
-                    <Text style={{ color: theme.text }}>{el.locked ? '🔒' : '🔓'}</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity onPress={() => { removeElements([el.id]); }}>
-                    <Text style={{ color: theme.danger }}>🗑</Text>
-                  </TouchableOpacity>
-                </View>
+                </TouchableOpacity>
               ))}
               {elements.length === 0 && <Text style={{ color: theme.muted, padding: 12 }}>No layers</Text>}
             </ScrollView>
-            {/* alignment controls when selection */}
+
             {selectedIds.length > 0 && (
-              <View style={{ padding: 8, gap: 6 }}>
-                <Text style={{ color: theme.muted, fontSize: 11 }}>Align / Nudge</Text>
+              <View style={{ padding: 8, gap: 8, borderTopWidth: 1, borderTopColor: theme.border, marginTop: 6 }}>
+                <Text style={{ color: theme.muted, fontSize: 11 }}>Selected: {selectedIds.length}</Text>
+
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-                  {[
-                    { label: '←', fn: () => nudge(-1, 0) },
-                    { label: '→', fn: () => nudge(1, 0) },
-                    { label: '↑', fn: () => nudge(0, -1) },
-                    { label: '↓', fn: () => nudge(0, 1) },
-                    { label: 'Copy', fn: () => copySelected() },
-                    { label: 'Delete', fn: () => removeElements(selectedIds) },
-                  ].map((a, i) => (
-                    <TouchableOpacity key={i} style={styles.chip} onPress={a.fn}><Text style={{ color: theme.text, fontSize: 11 }}>{a.label}</Text></TouchableOpacity>
-                  ))}
+                  <ActionChip label="Bring Forward ↑" onPress={() => reorderSelected(1)} theme={theme} />
+                  <ActionChip label="Send Backward ↓" onPress={() => reorderSelected(-1)} theme={theme} />
+                  <ActionChip label="To Front" onPress={() => bringToFrontSelected()} theme={theme} />
+                  <ActionChip label="To Back" onPress={() => sendToBackSelected()} theme={theme} />
+                </View>
+
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                  <ActionChip label="Merge" onPress={() => mergeSelected()} theme={theme} />
+                  <ActionChip label="Align Center" onPress={() => alignSelected('center')} theme={theme} />
+                  <ActionChip label="Align Left" onPress={() => alignSelected('left')} theme={theme} />
+                  <ActionChip label="Align Top" onPress={() => alignSelected('top')} theme={theme} />
+                </View>
+
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                  <ActionChip label="←" onPress={() => nudge(-5, 0)} theme={theme} />
+                  <ActionChip label="→" onPress={() => nudge(5, 0)} theme={theme} />
+                  <ActionChip label="↑" onPress={() => nudge(0, -5)} theme={theme} />
+                  <ActionChip label="↓" onPress={() => nudge(0, 5)} theme={theme} />
+                </View>
+
+                <View style={{ gap: 6 }}>
+                  <Text style={{ color: theme.text, fontSize: 12 }}>Resize (drag slider)</Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                    <Text style={{ color: theme.text, fontSize: 11, width: 14 }}>W</Text>
+                    <SimpleSlider value={selectedEl?.transform.width ?? 100} min={10} max={600} onChange={(v) => selectedEl && updateElement(selectedEl.id, { transform: { ...selectedEl.transform, width: v } })} theme={theme} />
+                  </View>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                    <Text style={{ color: theme.text, fontSize: 11, width: 14 }}>H</Text>
+                    <SimpleSlider value={selectedEl?.transform.height ?? 100} min={10} max={600} onChange={(v) => selectedEl && updateElement(selectedEl.id, { transform: { ...selectedEl.transform, height: v } })} theme={theme} />
+                  </View>
+                </View>
+
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                  <ActionChip label="Edit" onPress={() => { setShowLayers(false); setShowProps(true); }} theme={theme} />
+                  <ActionChip label={selectedEl?.visible ? 'Hide' : 'Show'} onPress={() => selectedIds.forEach((id) => { const e = elements.find((x) => x.id === id); if (e) updateElement(id, { visible: !e.visible }); })} theme={theme} />
+                  <ActionChip label={selectedEl?.locked ? 'Unlock' : 'Lock'} onPress={() => selectedIds.forEach((id) => { const e = elements.find((x) => x.id === id); if (e) updateElement(id, { locked: !e.locked }); })} theme={theme} />
+                  <ActionChip label="Copy" onPress={() => copySelected()} theme={theme} />
+                  <ActionChip label="Delete" onPress={() => removeElements(selectedIds)} theme={theme} danger />
                 </View>
               </View>
             )}
@@ -326,7 +350,6 @@ export default function EditorScreen() {
         </View>
       </Modal>
 
-      {/* Properties panel modal */}
       <Modal visible={showProps} transparent animationType="slide" onRequestClose={() => setShowProps(false)}>
         <View style={styles.modalBackdrop}>
           <View style={[styles.sheet, { backgroundColor: theme.surface, maxHeight: H * 0.7 }]}>
@@ -377,7 +400,6 @@ export default function EditorScreen() {
         </View>
       </Modal>
 
-      {/* Export modal */}
       <Modal visible={showExport} transparent animationType="fade" onRequestClose={() => setShowExport(false)}>
         <View style={styles.modalBackdrop}>
           <View style={[styles.sheet, { backgroundColor: theme.surface }]}>
@@ -393,7 +415,6 @@ export default function EditorScreen() {
         </View>
       </Modal>
 
-      {/* Project info modal */}
       <Modal visible={showProjectInfo} transparent animationType="fade" onRequestClose={() => setShowProjectInfo(false)}>
         <View style={styles.modalBackdrop}>
           <View style={[styles.sheet, { backgroundColor: theme.surface }]}>
@@ -429,6 +450,100 @@ export default function EditorScreen() {
     });
     pushHistory('copy');
   }
+
+  function bringToFront(id: string) {
+    const maxZ = elements.reduce((m, e) => Math.max(m, e.zIndex), 0);
+    updateElement(id, { zIndex: maxZ + 1 });
+    pushHistory('bring to front');
+  }
+
+  function reorderSelected(delta: number) {
+    selectedIds.forEach((id) => {
+      const el = elements.find((e) => e.id === id);
+      if (el) updateElement(id, { zIndex: el.zIndex + delta });
+    });
+    pushHistory('reorder');
+  }
+
+  function bringToFrontSelected() {
+    const maxZ = elements.reduce((m, e) => Math.max(m, e.zIndex), 0);
+    selectedIds.forEach((id, i) => updateElement(id, { zIndex: maxZ + 1 + i }));
+    pushHistory('to front');
+  }
+
+  function sendToBackSelected() {
+    const minZ = elements.reduce((m, e) => Math.min(m, e.zIndex), 0);
+    selectedIds.forEach((id, i) => updateElement(id, { zIndex: minZ - selectedIds.length + i }));
+    pushHistory('to back');
+  }
+
+  function mergeSelected() {
+    if (selectedIds.length < 2) { Alert.alert('Merge', 'Select at least 2 layers.'); return; }
+    const keep = selectedIds[0];
+    const rest = selectedIds.slice(1);
+    updateElement(keep, { name: 'Merged layer' });
+    removeElements(rest);
+    pushHistory('merge');
+    Alert.alert('Merge', 'Layers merged (basic).');
+  }
+
+  function alignSelected(mode: string) {
+    if (!project) return;
+    selectedIds.forEach((id) => {
+      const el = elements.find((e) => e.id === id);
+      if (!el) return;
+      if (mode === 'center') {
+        updateElement(id, { transform: { ...el.transform, x: (project.width - el.transform.width) / 2 } });
+      } else if (mode === 'left') {
+        updateElement(id, { transform: { ...el.transform, x: 0 } });
+      } else if (mode === 'top') {
+        updateElement(id, { transform: { ...el.transform, y: 0 } });
+      }
+    });
+    pushHistory('align');
+  }
+}
+
+
+function ActionChip({ label, onPress, theme, danger }: { label: string; onPress: () => void; theme: any; danger?: boolean }) {
+  return (
+    <TouchableOpacity style={[styles.chip, danger && { borderColor: theme.danger }]} onPress={onPress}>
+      <Text style={{ color: danger ? theme.danger : theme.text, fontSize: 11 }}>{label}</Text>
+    </TouchableOpacity>
+  );
+}
+
+function SimpleSlider({ value, min, max, onChange, theme }: { value: number; min: number; max: number; onChange: (v: number) => void; theme: any }) {
+  const [width, setWidth] = useState(0);
+  const clamp = (v: number) => Math.max(min, Math.min(max, v));
+  const ratio = (value - min) / (max - min);
+  const pan = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: () => true,
+      onPanResponderGrant: (e) => {
+        if (width <= 0) return;
+        const x = e.nativeEvent.locationX;
+        onChange(clamp(min + (x / width) * (max - min)));
+      },
+      onPanResponderMove: (e) => {
+        if (width <= 0) return;
+        const x = e.nativeEvent.locationX;
+        onChange(clamp(min + (x / width) * (max - min)));
+      },
+    })
+  ).current;
+  return (
+    <View
+      style={{ flex: 1, height: 24, justifyContent: 'center' }}
+      onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
+      {...pan.panHandlers}
+    >
+      <View style={{ height: 4, backgroundColor: theme.border, borderRadius: 2 }} />
+      <View style={{ position: 'absolute', left: 0, width: Math.max(0, ratio * width), height: 4, backgroundColor: theme.primary, borderRadius: 2 }} />
+      <View style={{ position: 'absolute', left: Math.max(0, ratio * width - 8), top: 4, width: 16, height: 16, borderRadius: 8, backgroundColor: theme.primary }} />
+    </View>
+  );
 }
 
 const styles = StyleSheet.create({
